@@ -1,0 +1,7 @@
+[project]
+name = "parallel-computing"
+r_version = "4.6.2"
+
+[dependencies]
+futureverse = "*"
+tidyverse = "*"
