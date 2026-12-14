@@ -1,0 +1,19 @@
+[project]
+name = "parallel-computing"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "gianlufiorini", email = "gianlu.fior03@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "pymizu>=0.1.1",
+]
+
+[project.scripts]
+parallel-computing = "parallel_computing:main"
+
+[build-system]
+requires = ["uv_build>=0.12.9,<0.13.0"]
+build-backend = "uv_build"

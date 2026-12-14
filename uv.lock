@@ -1,0 +1,34 @@
+version = 1
+revision = 3
+requires-python = ">=3.14"
+
+[[package]]
+name = "parallel-computing"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "pymizu" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pymizu", specifier = ">=0.1.1" }]
+
+[[package]]
+name = "pymizu"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/33/fb8ad9c2756eb4a4b836c28e133fa79b273fee1933fb6aeb2bce5f308ab8/pymizu-0.1.1.tar.gz", hash = "sha256:9ed1bee97779f98037d59929f70af8e57ad77aaccd9263f51655ed96e4641a97", size = 741811, upload-time = "2026-11-12T10:45:43.596Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e4/d2/e54c9ecb8fd7e14740d6e89ac06cc709a1bf74618703b2fbed36529e7656/pymizu-0.1.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:0b18acaa0037676a7a6df1c44059c736af0c5b200e2df7a39dd7eb08ccec0adb", size = 344107, upload-time = "2026-11-12T10:45:24.688Z" },
+    { url = "https://files.pythonhosted.org/packages/07/ba/da70b8375fe7956ced2efef0ef10ac9d041669e263d2723d9bc5f695915e/pymizu-0.1.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:6994a30112a42351421486750c0e23f1ba278aaf0abacd4a7c6ea150085e87a4", size = 329575, upload-time = "2026-11-12T10:45:26.235Z" },
+    { url = "https://files.pythonhosted.org/packages/52/9a/eebd7176d66519da0f779123b170eb6e6e71ade7e52869c9ff943080df80/pymizu-0.1.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ac6becad8e5d3c4bafa7e754d8cbe9b68dfae02004b499cd4b5c4cd3586ffc92", size = 377469, upload-time = "2026-11-12T10:45:27.697Z" },
+    { url = "https://files.pythonhosted.org/packages/19/b4/20927076cf6e967db7bb66466ec1c974145065a8190d8a0ee63659db26ba/pymizu-0.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:71e2082e2101caad303a7286f2437814aaa98035213d1b6ac6ddf54e0d1d860e", size = 382337, upload-time = "2026-11-12T10:45:29.403Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/61/c05e954981a9ff146922df1b67cf0f735ef74038895250eb3aad8808055d/pymizu-0.1.1-cp314-cp314-win_amd64.whl", hash = "sha256:da66b6ac80a8eecb945b60819c02985d9b1bb2a3e5afe6e5df38a9f895254a7a", size = 343697, upload-time = "2026-11-12T10:45:30.894Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/00/a807706e92e026d40ae5e291b67586709f932a0cff5ee1ea392760c004d1/pymizu-0.1.1-cp314-cp314-win_arm64.whl", hash = "sha256:c1a1134675bd76c6d46aa6a1d71c2babcc3aca9fa05e734f7e6f23257d727351", size = 329024, upload-time = "2026-11-12T10:45:32.362Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/34/e3c54934792165162ef61b1f0a0f0608592750040f8a38b8f077c7aaaaa2/pymizu-0.1.1-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:1002bc7c91eaf46edf91f0645345ac5149f7977e89f670eaf392a5c599434501", size = 344105, upload-time = "2026-11-12T10:45:33.913Z" },
+    { url = "https://files.pythonhosted.org/packages/69/aa/76099ba3e4ce1cf2b7648905ce2510e9f56f3ddca5ce05bf727dd1a9264f/pymizu-0.1.1-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:25fa8526e6dad884172d8d2ca203cdd808470318e0d7bc05818e911812c6c586", size = 329601, upload-time = "2026-11-12T10:45:35.789Z" },
+    { url = "https://files.pythonhosted.org/packages/14/82/616329bda9808b87db96a435c1b735e11387450707f4e6232d0f3b1b9e37/pymizu-0.1.1-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:264ea7559621a568fce2f82f29d10c9b42aa9f2580900fbcfe2753396e186af5", size = 377415, upload-time = "2026-11-12T10:45:37.605Z" },
+    { url = "https://files.pythonhosted.org/packages/48/4c/a4eb43769a1d8699aef96d1bb3083a8c0f970ef201f63206ad3896b8313a/pymizu-0.1.1-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:70f1e2775031a60577ba0aaf8bd763836dcd15b0d88adf454fe7a58aad2bf256", size = 382355, upload-time = "2026-11-12T10:45:39.307Z" },
+    { url = "https://files.pythonhosted.org/packages/26/43/858f6b18a39cf5b9d278f3db1a7a0188fe90a911563170725a2dada89c22/pymizu-0.1.1-cp315-cp315-win_amd64.whl", hash = "sha256:fca9d8faf6406dd78a1f0255f1dd4790deed43545f87bf3ec1dfce3cb9e04e9a", size = 343818, upload-time = "2026-11-12T10:45:40.717Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/0b/b501c4deb6db7b3c53ed3972bb57427fc44060e01b87dc55e66e20891fc5/pymizu-0.1.1-cp315-cp315-win_arm64.whl", hash = "sha256:314ed153fcda0d9eaddf4182c06d45cfbbf00d61c028d55518c72f350837a762", size = 329152, upload-time = "2026-11-12T10:45:42.107Z" },
+]

@@ -167,3 +167,30 @@ y
 toc()
 
 #It's blocking because I call value in it, but it still works and successfully parallelizes stuff!!!
+
+library(progressify)
+library(futurize)
+handlers("cli", global = TRUE)
+
+plan(multisession, workers = 4)
+
+## sequential baseline
+t_seq <- system.time({
+  y <- sum(unlist(lapply(xs, slow_sum)))
+})
+
+## parallel, one pipe
+t_fz <- system.time({
+  y <- lapply(xs, slow_sum) |> futurize() |> unlist() |> sum()
+})
+
+t_seq
+t_fz
+
+ys <- lapply(xs, slow_sum) |> progressify() |> futurize()
+
+## then try the tutorial handler
+handlers("tutorial", global = TRUE)
+ys <- lapply(xs, slow_sum) |> progressify() |> futurize()
+
+#We have a progress bar!!!

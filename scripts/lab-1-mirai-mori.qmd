@@ -1,0 +1,396 @@
+---
+title: "Lab: mirai and mori"
+subtitle: "Futureverse · Session 2"
+author: "Your Name"
+format: html
+editor: source
+---
+
+::: {.callout-note}
+
+This lab puts the Session 2 deck into practice. You'll drive **`{mirai}`**
+directly — `daemons()`, `mirai()`, `m[]`, `mirai_map()` — then use
+**`{mori}`** (`share()`) to stop the process-memory wall from eating
+your RAM when big objects go to workers, and finish on **`{mizu}`**,
+the thread-speed engine that skips the socket hop entirely.
+
+Tweak everything: worker counts, object sizes, task sizes. The point is
+to *feel* where the costs are.
+
+Slides: _You'll find the slides in the menus above._
+
+:::
+
+## Setup
+
+**Install note.** This lab runs against the *development* version of
+**`{mori}`** — CRAN's release lacks `share()`. The mori dev build is
+described in [the Positron issue on the mirai/mori/mizu
+session](https://github.com/posit-dev/positron/issues/17819#issuecomment-7632826745);
+install it with
+`pak::pak("r-lib/mori@dev")` <br> or `remotes::install_github("r-lib/mori")`.
+
+```{r}
+library(future)
+library(future.apply)
+library(mirai)
+library(mori)
+library(bench)
+library(lobstr)
+```
+
+**Q1.** Why does `daemons(0)` matter at the end of a script? What
+happens to the background R processes if you never call it?
+
+## Part 1: the mirai core loop
+
+The four-function API from the deck. First, **future's** version of a
+one-shot task, then **mirai's** — same idea, and the contrast sets up
+the rest of the lab:
+
+```{r}
+plan(multisession, workers = 1)
+bench::mark(value(future("hello world")))     # future round trip
+plan(sequential)
+
+daemons(1)
+bench::mark(mirai("hello world")[])            # mirai round trip
+daemons(0)
+```
+
+**Q2.** Which is faster? Roughly how many mirai round trips fit in one
+future round trip? (The deck's latency slide quotes the same comparison
+— your machine will differ slightly.)
+
+**Task 1.** Submit several mirai tasks at once and collect them all:
+
+```{r}
+daemons(4)
+ms <- lapply(1:8, function(i) mirai({ i^2 }, i = i))
+# Collect values one at a time
+unlist(lapply(ms, \(m) m[]))
+daemons(0)
+```
+
+**Q3.** Without calling `m[]` on all tasks, which ones complete first?
+How would you check *without blocking* whether a mirai is done?
+(Hint: `unresolved()`.)
+
+**Note on `daemons(0)`.** With zero persistent daemons, mirai is still
+fully usable: each `mirai()` call spawns an *ephemeral* background R
+process for that one task and returns immediately. Blocking happens on
+collection (`m[]` / `collect_mirai(m)`), never on creation — check
+`unresolved(m)` or `m$data` (both non-blocking) instead. The trade-off
+vs `daemons(n)`: per-task startup overhead (no pre-configured workers)
+and no concurrency cap, versus persistent workers that get reused.
+
+## Part 2: `mirai_map()`
+
+The parallel-map analogue of `future_lapply()` / `purrr::map()`:
+
+```{r}
+slow_sq <- function(x) {
+  Sys.sleep(0.05)   # pretend work per element
+  x^2
+}
+
+daemons(4)
+res <- mirai_map(1:12, slow_sq)[]
+daemons(0)
+unlist(res)
+```
+
+**Task 2.** Time sequential `lapply()`, `mirai_map()`, and `future_lapply()`
+over `1:12` — the same three-way comparison the deck's benchmark slide uses:
+
+```{r}
+bm_seq <- bench::mark(unlist(lapply(1:12, slow_sq)), iterations = 5)
+
+daemons(4)
+bm_mirai <- bench::mark(mirai_map(1:12, slow_sq)[], iterations = 5)
+daemons(0)
+
+plan(multisession, workers = 4)
+bm_future <- bench::mark(future_lapply(1:12, slow_sq), iterations = 5)
+plan(sequential)
+
+bm_seq$median / bm_mirai$median      # speedup: sequential ... mirai
+bm_future$median / bm_mirai$median   # speedup: future_lapply ... mirai
+```
+
+**Q4.** With 12 tasks and 4 daemons, what's the best possible speedup
+(steady state)? How close did `mirai_map` get? What limits it from
+reaching the ideal? (Hint: 12 / 4 = 3 tasks per daemon, so ~3× is the
+ceiling without task stealing — the 0.05 s sleep sets that pace, and the
+mirai latency itself is µs.)
+
+**Task 3.** Collection options go **in the brackets**, not in
+`mirai_map()` arguments. `x[]` collects a plain list; the bracket flags
+transform the result:
+
+```{r}
+daemons(4)
+mirai_map(1:4, \(x) seq_len(x))[.flat]      # flatten same-type results
+mirai_map(1:12, slow_sq)[.progress]          # cli progress bar
+daemons(0)
+```
+
+`.flat` errors on `errorValue` or mixed types — keeping results as a
+list is the default because each task may *legitimately* return a
+different type. `.progress` needs enough runtime to show; with the 0.05 s
+sleep it may pass too quickly — try a 5-second `slow_sq` variant to see
+the bar:
+
+```{r}
+#| eval: false
+slow_sq5 <- function(x) { Sys.sleep(5); x^2 }
+daemons(4)
+mirai_map(1:12, slow_sq5)[.progress]
+daemons(0)
+```
+
+The flags combine: `x[.stop]` stops at the first error, `x[.stop, .progress]`
+does both — early error *and* a bar:
+
+```{r}
+#| eval: false
+daemons(4)
+mirai_map(1:4, \(x) if (x == 3) stop("boom") else x)[.stop]
+daemons(0)
+```
+
+**Q5.** What does `[.flat]` do differently from `[]`? When would you
+want each task's result *kept as a list* rather than flattened — and why
+does `.flat` refuse to mix types?
+
+## Part 3: the memory wall
+
+Here's the Session 2 problem in miniature: workers, each needing a copy
+of the same big vector.
+
+**Task 4.** First, an ALTREP subtlety. `as.numeric(1:5e6)` *looks* like
+a 40 MB vector, but R's **ALTREP** keeps it compact on disk and in
+memory — it's a lazy sequence. The `lobstr::obj_size()` numbers tell
+the truth:
+
+```{r}
+as.numeric(1:5e6)            # stays compact: ALTREP, not materialized
+lobstr::obj_size(as.numeric(1:5e6))      # ~680 B, not 40 MB
+lobstr::obj_size(as.numeric(1:5e6) + 0)  # the +0 forces a real 40 MB copy
+```
+
+Materialize it (the `+ 0` forces the copy) so the memory wall is real:
+
+```{r}
+big <- as.numeric(1:5e6) + 0              # ~40 MB, materialized
+big_shared <- mori::share(big)            # shared-memory wrapper (~960 B)
+
+lobstr::obj_size(big)         # 40 MB
+lobstr::obj_size(big_shared)  # ~960 B: the wrapper, not the data
+```
+
+On CRAN mori, `share()` returns an ALTREP wrapper that only the
+variables-pane / `ls()` can accidentally materialize — wrap the probe so
+the pane doesn't inflate it:
+`local({ x <- share(big); obj_size(x) })`.
+
+**Task 5.** Send `big` to workers as-is, once per task in a map, and
+watch memory. Each task just touches the data:
+
+```{r}
+#| eval: false
+touches <- function(x) length(x)
+
+daemons(4)
+r <- mirai_map(rep(list(big), 8), touches)[]
+daemons(0)
+unlist(r)
+```
+
+**Q6.** Roughly how much RAM did the *copies* cost in Task 5 with
+4 daemons × 40 MB? What happens at 8 workers? (You can check with your
+system monitor, or `ps::ps_memory()` while it runs.)
+
+**Task 6.** Now share the vector once with `{mori}` and repeat — the
+workers map the *same physical pages*:
+
+```{r}
+#| eval: false
+daemons(4)
+r2 <- mirai_map(rep(list(big_shared), 8), touches)[]
+daemons(0)
+unlist(r2)
+```
+
+**Task 7.** Benchmark the shared vs copied bootstrap — 200 tasks, each
+resampling the 40 MB vector:
+
+```{r}
+boot_mean <- function(x) mean(sample(x, length(x), replace = TRUE))
+
+# copied: each of the 200 tasks ships its own serialized 40 MB copy
+# (mirai_map ships each .x element as its own task payload)
+daemons(4)
+t_copy <- system.time(
+  mirai_map(rep(list(big), 200), boot_mean)[]
+)
+daemons(0)
+
+# shared: workers read the same pages; only the wrapper travels
+daemons(4)
+t_shared <- system.time(
+  mirai_map(rep(list(big_shared), 200), boot_mean)[]
+)
+daemons(0)
+
+t_copy
+t_shared
+```
+
+**Q7.** Which was faster? By how much? Would you expect the gap to grow
+or shrink with more workers or a larger vector? Why? (On this machine
+the copied run is dominated by serialization, not the mean itself.)
+
+**Task 8.** The wall gets worse with width: a 200 MB data frame — 5
+columns × 5M rows. Share it and watch the wrapper:
+
+```{r}
+#| eval: false
+library(mori)
+library(mirai)
+df <- as.data.frame(replicate(5, as.numeric(1:5e6) + 0))   # 200 MB
+shared_df <- mori::share(df)
+
+lobstr::obj_size(df)         # 200 MB
+lobstr::obj_size(shared_df)  # ~944 B: the whole frame travels as a handle
+
+daemons(4)
+t_df_copy <- system.time(mirai_map(rep(list(df), 50), nrow)[])
+daemons(0)
+
+daemons(4)
+t_df_shared <- system.time(mirai_map(rep(list(shared_df), 50), nrow)[])
+daemons(0)
+
+t_df_copy
+t_df_shared
+```
+
+## Part 4: mizu — thread-speed, same machine
+
+The deck's third engine skips the socket hop entirely: the *task itself*
+travels through shared memory. Same shape as mirai, different plumbing:
+
+```{r}
+library(mizu)
+
+p <- mizu_pool(n_workers = 4L)      # a pool of workers
+t <- mizu_submit(p, { 6 * 7 })      # async task, handle back
+mizu_collect(t)                     # 42
+mizu_pool_stop(p)                   # stop the pool
+```
+
+**Task 9.** Benchmark mirai vs mizu round-trip latency. The deck quotes
+~100 µs for mirai's trivial round trip and ~0.8 µs for mizu's — by how
+much is mizu faster on your machine?
+
+```{r}
+#| eval: false
+library(mirai)
+library(mizu)
+library(bench)
+
+daemons(4)
+t_mirai <- bench::mark(mirai("hello world")[], iterations = 500)
+daemons(0)
+
+p <- mizu_pool(n_workers = 4L)
+t_mizu <- bench::mark(mizu_collect(mizu_submit(p, "hello world")), iterations = 500)
+mizu_pool_stop(p)
+
+t_mirai
+t_mizu
+as.numeric(t_mirai$median) / as.numeric(t_mizu$median)  # speedup factor
+```
+
+**Q8.** Which parts of the round trip does mizu remove? When would the
+difference *not* matter — where is the socket hop a rounding error?
+
+**Task 10.** Map with `.template`, the same way the deck does. The
+*template* tells the channel the result layout up front:
+
+```{r}
+#| eval: false
+p <- mizu_pool(n_workers = 4L)
+res <- mizu_collect(mizu_map(p, 1:5, \(i) i * 2L, .template = integer(1)))
+res                              # typed by .template
+mizu_pool_stop(p)
+```
+
+**Q9.** Why does the deck call mizu "one machine only"? Which of the
+three engines would you pick for a single laptop — and which for a Slurm
+cluster, and why?
+
+**Task 11 (if you have Python).** mizu speaks to Python over the shared
+channel. Launch a pool whose workers are Python processes, and call
+`numpy` from R as if it were a local function — requires `pymizu` in
+your Python environment (install with `uv` / `pip`):
+
+```{r}
+#| eval: false
+p <- mizu_pool(2L, launcher = mizu_py_launcher())          # Python workers
+t <- mizu_submit_call(p, mizu_call("numpy.quantile", faithful$eruptions,
+                                   q = c(0.25, 0.5, 0.75)))
+mizu_collect(t)                        # 2.16 4.00 4.45 (the deck's numbers)
+mizu_map(p, faithful$waiting[1:6],
+         mizu_call("numpy.log"), .template = numeric(1))   # elementwise log
+mizu_pool_stop(p)
+```
+
+**Q10.** The 25th/50th/75th percentiles match the deck — and the R
+`quantile()` result from Part 4. What does it mean that the *same* data
+frame crossed into Python without a CSV round trip?
+
+## Part 5: same futures, new engines
+
+Session 1's code keeps its shape when you swap backends:
+
+```{r}
+library(future)
+library(future.apply)
+```
+
+**Task 12.** Run the same `future_lapply()` under `multisession` and
+under `future.mirai::mirai_multisession`:
+
+```{r}
+#| eval: false
+plan(multisession, workers = 4)
+t_ms <- system.time(future_lapply(1:12, slow_sq))
+plan(sequential)
+
+plan(future.mirai::mirai_multisession, workers = 4)
+t_mm <- system.time(future_lapply(1:12, slow_sq))
+plan(sequential)
+
+t_ms
+t_mm
+```
+
+**Q11.** Compare the timings. What does the deck say about mirai's
+overhead advantage? If `future.mirai` isn't installed for you, what
+would you expect and why?
+
+::: {.callout-tip}
+
+**Wrapping up.** The loop to remember:
+
+- `daemons(n)` → `mirai(...)` / `mirai_map(...)` → collect with `[]`
+  → `daemons(0)`.
+- Share big objects with `mori::share()` *before* shipping them.
+- Same machine? `mizu_pool(n)` → `mizu_submit()` / `mizu_map()` → `mizu_collect()`
+  → `mizu_pool_stop()` for thread-speed.
+- Use `plan(future.mirai::mirai_multisession)` to get mirai's speed
+  without leaving the futureverse API.
+
+:::
