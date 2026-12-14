@@ -452,6 +452,19 @@ requires = [
 ]
 
 [[package]]
+name = "future.mirai"
+version = "1.1.0"
+source = "cran"
+raw_version = "1.1.0"
+url = "https://cran.r-project.org/src/contrib/future.mirai_1.1.0.tar.gz"
+checksum = "md5:50b1f81983f53ddd5474f1c560d9e6a2"
+requires = [
+    "future",
+    "mirai",
+    "parallelly",
+]
+
+[[package]]
 name = "futureverse"
 version = "0.3.0"
 source = "cran"
