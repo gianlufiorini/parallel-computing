@@ -203,3 +203,41 @@ toc()
 ```
 
 Luckily for us, the futureverse already provides a parallel lapply function.
+
+Let's now build parallel map.
+```{r}
+library(futurize)
+library(progressify)
+
+plan(multisession, workers = 4)
+
+xs <- list(1:5, 6:10, 11:15, 16:20)
+## sequential baseline
+t_seq <- system.time({ y <- sum(unlist(lapply(xs, slow_sum))) })
+
+## parallel, one pipe
+t_fz  <- system.time({ y <- lapply(xs, slow_sum) |> futurize() |> unlist() |> sum() })
+
+t_seq
+t_fz
+```
+
+futurize is 4 times faster, as expected.
+
+```{r}
+lapply(xs, slow_sum) |> futurize(eval = FALSE) #returns call created by futurize pipe
+```
+
+```{r}
+library(progressify)
+
+xs <- list(1:10, 10:20, 20:30, 30:40, 40:50)
+handlers("cli", global = TRUE)
+ys <- lapply(xs, slow_sum) |> progressify() |> futurize()
+
+## then try the tutorial handler
+handlers("tutorial", global = TRUE)
+ys <- lapply(xs, slow_sum) |> progressify() |> futurize()
+```
+
+What changes is the progress bar
