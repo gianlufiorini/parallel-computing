@@ -4,6 +4,7 @@ r_version = "4.6.2"
 
 [dependencies]
 bench = "*"
+carrier = "*"
 "future.mirai" = "*"
 futureverse = "*"
 futurize = "*"
@@ -11,6 +12,7 @@ lobstr = "*"
 mirai = "*"
 mizu = "*"
 progressify = "*"
+tidymodels = "*"
 tidyverse = "*"
 
 [dependencies.mori]

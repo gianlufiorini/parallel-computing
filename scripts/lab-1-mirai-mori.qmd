@@ -338,6 +338,9 @@ your Python environment (install with `uv` / `pip`):
 
 ```{r}
 #| eval: false
+library(mori)
+library(mirai)
+library(mizu)
 p <- mizu_pool(2L, launcher = mizu_py_launcher())          # Python workers
 t <- mizu_submit_call(p, mizu_call("numpy.quantile", faithful$eruptions,
                                    q = c(0.25, 0.5, 0.75)))
