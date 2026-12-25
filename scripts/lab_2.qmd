@@ -1,0 +1,280 @@
+## Setup
+
+```{r}
+library(future)
+library(progressr)
+
+slow_sum <- function(x) {
+  sum <- 0
+  for (value in x) {
+    Sys.sleep(0.1)     ## 0.1 second slowdown per value
+    sum <- sum + value
+  }
+  sum
+}
+```
+
+## Parallel map_dbl
+
+```{r}
+library(purrr)
+
+parallel_map_dbl <- function(.x, .f, ...){
+    y <- map(.x, \(.a) future(.f(.a)), ...)
+
+    y <- map_dbl(y, value)
+    return(y)
+}
+
+xs <- list(1:25, 26:50, 51:75, 76:100)
+ys <- parallel_map_dbl(xs, slow_sum)
+y <- sum(ys)
+y
+```
+
+Value can only be called on a list. We cannot do everything in one go: we must first apply the function in parallel through futures then collect all the values by through another call of map_dbl.
+
+## Racing different parallel functions
+
+```{r}
+library(future.apply)
+library(furrr)
+library(foreach)
+library(doFuture)
+
+plan(multisession, workers = 4)
+
+#xs <- list(1:25, 26:50, 51:75, 76:100)
+xs <- as.list(1:100)
+
+## future.apply
+t_fa <- system.time({ y <- future_lapply(xs, slow_sum) })
+
+## furrr
+t_fu <- system.time({ y <- future_map_dbl(xs, slow_sum) })
+
+## foreach + doFuture
+t_fe <- system.time({
+  y <- foreach(x = xs, .combine = c) %dofuture% slow_sum(x)
+})
+
+t_seq <- system.time({ y <- lapply(xs, slow_sum) })
+
+rbind(sequential = t_seq, future.apply = t_fa, furrr = t_fu, foreach = t_fe)
+```
+
+Since the time to execute the whole task, when parallelized, is 2.5s, anything above that is to be considered initialization overhead. As we can see, foreach has the highest by far, while furrr and future.apply perform similarly, with the latter being slightly faster. All of them perform far better than sequential execution of course.
+
+Let's now try to use futurize.
+```{r}
+library(progressify)
+
+t_pipe <- system.time({
+  y <- lapply(xs, slow_sum) |> progressify() |> futurize() |> unlist() |> sum()
+})
+
+t_pipe
+```
+
+## Things that are Problematic
+```{r}
+xs <- list(1:25, 26:50, 51:75, 76:100)
+ys <- list()
+purrr::map(seq_along(xs), function(ii) {
+  ys[[ii]] <- slow_sum(xs[[ii]])
+})
+ys
+```
+
+Why does this fail? We are making assignments *inside* of the temporary function. It will not be able to make changes to objects outside of it! Assignments inside the map modify a *copy* that never leaves the worker.
+
+```{r}
+ys <- list(0)  # initialize with zero
+for (ii in 2:length(xs)) {
+  x <- xs[[ii]]
+  y <- ys[[ii - 1]]
+  ys[[ii]] <- slow_sum(x + y)
+}
+```
+
+This code can be parallelized, if we rewrite it in an iterative fashion. In its current recursive fashion it cannot be executed in parallel because parallel execution requires indipendent tasks, and recursions make it so it is not independent: we need independence to execute in parallel.
+
+## Errors and parallel processing
+
+This returns an error, as it should. It does so immediately.
+```{r}
+x <- "1.2"
+y <- log(x)
+```
+
+What happens when we are running tasks in parallel and an error occurs or a warning is thrown in one of the worker processes?
+
+```{r}
+f <- future(log(x))
+```
+
+For now, an error is not thrown. But when we call the value:
+
+```{r}
+y <- value(f)
+```
+
+The error will be thrown whenever we call the value for our future.
+
+Let's see what happens with purrr:
+
+```{r}
+library(purrr)
+
+xs <- list("1.2", 42, 3.14)
+y <- map_dbl(xs, log)
+```
+
+An error and the element that caused it are returned
+
+Let's try with furrr:
+
+```{r}
+library(furrr)
+plan(multisession, workers = 4)
+
+xs <- list("1.2", 42, 3.14)
+y <- future_map_dbl(xs, log)
+```
+
+An error is thrown. Note that this behavior of the futureverse is not the norm: previous packages for parallel execution either returned no error at all or returned an error which made it very difficult to pin point exactly what had gone wrong! For example:
+
+```{r}
+library(parallel)
+workers <- makeCluster(4)
+
+xs <- list("1.2", 42)
+ys <- parLapply(xs, log, cl = workers)
+print(ys)
+
+stopCluster(workers)
+```
+
+We don't get told what went wrong!
+
+Warnings are handled just like errors.
+
+```{r}
+library(furrr)
+plan(multisession, workers = 4)
+
+xs <- list(42, -1.2, 3.14)
+ys <- future_map(xs, log)
+ys
+```
+
+Again, this is not standard practice!
+
+```{r}
+library(parallel)
+workers <- makeCluster(4)
+xs <- list(42, -1.2, 3.14)
+ys <- parLapply(xs, log, cl = workers)
+ys
+stopCluster(workers)
+```
+
+No warning at all here!!!
+
+## Progress updates
+
+We can do manually what the progressify package does automatically. We do this through the progressr function.
+
+```{r}
+
+library(progressr)
+
+handlers(global=TRUE)
+
+slow_sum <- function(x) {
+  p <- progressor(along = x)  ## create progressor of length(x)
+  
+  sum <- 0
+  for (value in x) {
+    p()                       ## signal progress
+    Sys.sleep(1.0)
+    sum <- sum + value
+  }
+  
+  sum
+}
+
+y <- slow_sum(1:5)
+```
+
+
+
+Basically, with progressr we build a function that, when called, provides us with our progress along x. However, note that we must call for handlers in order for progressr to show anything!! If not, we will not get told anything about our state.
+
+We could even tweak the progress bar that is used!
+
+```{r}
+progressr::handlers(
+  progressr::handler_txtprogressbar(char = cli::col_red(cli::symbol$heart))
+)
+
+y <- slow_sum(1:5)
+
+progressr::handlers(
+  progressr::handler_cli(format = "{cli::pb_spin} {cli::pb_bar} {cli::pb_current}/{cli::pb_total} {cli::pb_status}")
+)
+
+y <- slow_sum(1:5)
+```
+
+So far we only reported progress when running sequentially. Let us see how progressr is used when dealing with parallel computation:
+
+```{r}
+slow_sum_all <- function(xs) {
+  p <- progressr::progressor(along = xs)
+  y <- furrr::future_map_dbl(xs, function(x) {
+    sum <- slow_sum(x)
+    p()
+    sum
+  })
+  sum(y)
+}
+```
+
+```{r}
+handlers('tutorial')
+
+plan(multisession, workers = 4)
+
+xs <- list(1:10, 11:40, 41:60, 61:100)
+y <- slow_sum_all(xs)
+y
+```
+
+Let us compare the manual progressr with progressify
+
+```{r}
+library(progressify)
+handlers("tutorial", global = TRUE)
+
+plan(multisession, workers = 4)
+
+xs <- list(1:10, 11:40, 41:60, 61:100)
+
+y <- lapply(xs, slow_sum) |> progressify() |> futurize() |> unlist() |> sum()
+y
+```
+
+progressor to be used if we want to customize the progress bar, the rate of updates, or if we are using a for loop rather than the usual map-reduce logic of functions like lapply() and map().
+
+## Racing functions
+
+```{r}
+plan(multisession, workers = 4)
+
+system.time({furrr::future_map_dbl(xs, slow_sum) |> sum()})
+
+system.time({lapply(xs, slow_sum) |> futurize() |> unlist() |> sum()})
+```
+
+Exact same time

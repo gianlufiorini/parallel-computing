@@ -1,0 +1,214 @@
+## Setup
+```{r}
+library(future)
+library(future.apply)
+library(mirai)
+library(mori)
+library(mizu)
+library(bench)
+library(sur)
+library(lobstr)
+library(ps)
+```
+
+## Mirai
+The idea behind mirai is the exact same behind future.
+
+```{r}
+daemons(4)            # launch 4 background R processes
+m <- mirai({ 6 * 7 }) # fire a task — returns immediately
+unresolved(m)         # still running? (non-blocking)
+m[]                   # block until done: 42
+daemons(0)            # shut down
+```
+
+mirai() creates the equivalent of a future. Calling m[] evaluates the future, like calling value(). 
+When calling mirai, if we do not specify daemons() the task is not executed sequentially like in future, instead an ephemeral process is spawned to execute the task asyncronously, and then closed once the task is done.
+
+The philosophy is slightly different from future: it's not start the workers, then give task, but rather start tasks and a worker will be automatically assigned to them.
+
+What's the key difference between future and mirai?
+
+- Future: the main session dispatches every task itself to the workers. This can make a task blocking for the main session if all workers are busy and cannot take the task.
+
+- mirai: the main session passes the tasks to a dispatcher thread, which is in charge of dispatching tasks to workers. This makes it so no task is blocking.
+
+How long does it take for a round trip?
+
+```{r}
+daemons(4)
+```
+```{r}
+bench::mark(mirai("hello world")[])
+# median ≈ 64–94 µs per round trip
+```
+
+## Comparing future and mirai
+
+```{r}
+plan(multisession, workers = 1)
+bench::mark(value(future("hello world")))     # future round trip
+```
+
+```{r}
+plan(sequential)
+
+daemons(1)
+bench::mark(mirai("hello world")[])            # mirai round trip
+```
+
+mirai is way faster than future. Why? Because the communication between the main session and the workers is made quicker through the use of the NNG library which allows serialization, sockets, and handshakes to run at C speed instead of R speed. Tasks too small to parallelize suddenly aren't! mirai drastically cuts down the transportation overhead through this exploit.
+
+## Submitting several tasks at once
+
+```{r}
+daemons(4)
+ms <- lapply(1:8, function(i) mirai({ i^2 }, i = i))
+# Collect values one at a time
+unlist(lapply(ms, \(m) m[]))
+
+daemons(0)
+```
+
+To check if a task is completes one would use the unresolved function.
+
+## mirai map
+```{r}
+slow_sq <- function(x) {
+  Sys.sleep(0.05)   # pretend work per element
+  x^2
+}
+
+daemons(4)
+res <- mirai_map(1:12, slow_sq)[]
+daemons(0)
+unlist(res)
+```
+
+## Comparing sequential execution, future, and mirai
+```{r}
+bm_seq <- bench::mark(lapply(1:12, slow_sq), iterations = 5)
+
+daemons(4)
+bm_mirai <- bench::mark(mirai_map(1:12, slow_sq)[], iterations = 5)
+daemons(0)
+
+plan(multisession, workers = 4)
+bm_future <- bench::mark(future_lapply(1:12, slow_sq), iterations = 5)
+plan(sequential)
+
+bm_seq$median / bm_mirai$median      # speedup: sequential ... mirai
+bm_future$median / bm_mirai$median   # speedup: future_lapply ... mirai
+```
+
+## Collection options
+```{r}
+daemons(4)
+flat_res <- mirai_map(1:4, \(x) seq_len(x))[.flat]      # flatten same-type results
+prog_res <- mirai_map(1:12, slow_sq)[.progress]          # cli progress bar
+daemons(0)
+flat_res
+```
+
+To see the progress bar we may need to increase the length of the task.
+
+```{r}
+slow_sq5 <- function(x) { Sys.sleep(5); x^2 }
+daemons(4)
+mirai_map(1:12, slow_sq5)[.progress]
+daemons(0)
+```
+
+Multiple options can be combined for collection.
+
+```{r}
+daemons(4)
+mirai_map(1:4, \(x) if (x == 3) stop("boom") else x)[.stop]
+daemons(0)
+```
+
+## mori: a solution to the memory wall
+The idea is the following: when using future and mirai, each worker requires a copy of the data to needed to execute the task. If I'm running 8 tasks on the same data, I will need to serialize, copy, and unserialize the same data 8 times, which creates a huge memory bottleneck for larger datasets. The idea of mori is to create a data-layer for my processes: the data are shared in  dedicated space of OS-level memory and replace the object with an ALTREP wrapper. ALTREP wrappers behave like your object, but read from the shared object: they are basically just a pointer to the shared object in memoru. The altrep of the object is what is serialized and sent over to worker, which is nice because they are usually very small. The created ALTREP wrapper is lazy. It doesn't read anything to memory until the worker actually needs it.
+
+```{r}
+compact <- as.numeric(1:5e6)      # ALTREP: stays compact — the assigned
+lobstr::obj_size(compact)         # ~680 B, not 40 MB
+```
+
+To show when the memory is actually filled up, here is a situation in which we need to create a copy of the shared object in memory:
+```{r}
+lobstr::obj_size(compact + 0)     # the +0 forces a real 40 MB copy
+```
+
+```{r}
+big <- as.numeric(1:5e6) + 0              # ~40 MB, materialized
+big_shared <- mori::share(big)            # shared-memory wrapper (~960 B)
+
+lobstr::obj_size(big)         # 40 MB
+lobstr::obj_size(big_shared)
+```
+
+This takes up a lot of memory:
+```{r}
+ps::ps_system_memory()$avail/ 2^30 
+ps::ps_system_memory()$used / 2^30   # $used / $avail — run before the task batch …
+daemons(4)
+res <- mirai_map(rep(list(big), 8), touches)[]
+daemons(0)
+ps::ps_system_memory()$avail/ 2^30 
+ps::ps_system_memory()$used / 2^30    # … and right after; the delta is the copy cost
+```
+
+But this doesn't:
+```{r}
+ps::ps_system_memory()$avail/ 2^30 
+ps::ps_system_memory()$used / 2^30 
+daemons(4)
+res2 <- mirai_map(rep(list(big_shared), 8), touches)[]
+daemons(0)
+unlist(res2)
+ps::ps_system_memory()$avail/ 2^30 
+ps::ps_system_memory()$used / 2^30 
+```
+
+Avoiding serializing, copying, and unserializing large objects also boosts performance of course:
+
+```{r}
+library(mirai); library(mori)
+x <- share(big)
+
+# 1. Is it really shared? Expect TRUE and roughly a hundred bytes
+is_shared(x)
+length(serialize(x, NULL))
+
+# 2. Compute cost of one task
+system.time(for (i in 1:10) boot_mean(big)) / 10
+
+# 3. Transfer cost alone: same payloads, trivial work
+daemons(4)
+time_noshare <- system.time(mirai_map(rep(list(big), 200), length)[])
+time_share <- system.time(mirai_map(rep(list(x), 200), length)[])
+daemons(0)
+
+time_noshare['elapsed']/time_share['elapsed']
+```
+
+Also note the difference in memory usage!!
+
+A feature to keep in mind is that the shared objects are read only. Workers cannot modify them in place. When you try, a private copy is created within the worker.
+If share() is called on an object that cannot be shared, nothing will happen, it will behave as usual. Not all objects can be shared using mori, this is why it is relevant.
+
+To clean up orphaned objects in memory we can use the prune_shared() function. Shared objects may be orphaned when a process dies before they can be cleaned up. Normally, mori takes care of cleanup automatically.
+
+```{r}
+prune_shared()
+```
+
+Lazy evaluation:
+
+```{r}
+Xs <- share(X)                  # no copy now
+xs <- Xs[]                      # materializes on read
+shared_name(Xs)                 # "/mori_<id>" — the shared key
+map_shared("/mori_18ce_58cfc375")         # any process on the machine
+```

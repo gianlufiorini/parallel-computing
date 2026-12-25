@@ -231,7 +231,9 @@ lapply(xs, slow_sum) |> futurize(eval = FALSE) #returns call created by futurize
 ```{r}
 library(progressify)
 
-xs <- list(1:10, 10:20, 20:30, 30:40, 40:50)
+plan(multisession, workers = 4)
+
+xs <- list(1:10, 10:20, 20:30, 30:40, 40:50, 50:60, 60:70, 70:80)
 handlers("cli", global = TRUE)
 ys <- lapply(xs, slow_sum) |> progressify() |> futurize()
 
@@ -240,4 +242,42 @@ handlers("tutorial", global = TRUE)
 ys <- lapply(xs, slow_sum) |> progressify() |> futurize()
 ```
 
-What changes is the progress bar
+What changes is the progress bar. To show the progress bar, we must pipe our function to progressify before piping it to futurize.
+
+## map function
+
+```{r}
+library(purrr)
+
+xs <- 1:10
+
+tic()
+ys <- xs |> map(slow_sqrt)           # sequential today
+toc()
+
+
+plan(multisession, workers = 5)
+
+tic()
+parallel_map <- function(.x, .f, ...) {
+  y <- map(.x, \(.a) future(.f(.a)), ...)
+  return(value(y))
+}
+toc()
+
+ys <- xs |> parallel_map(slow_sqrt)  # parallel tomorrow
+print(ys)
+toc()
+```
+
+## Errors 
+
+```{r}
+library(furrr)
+library(parallel)
+
+## Futureverse: same error, relayed where you expect it
+future_map_dbl(list("1.2", 42, 3.14), log)
+```
+
+=

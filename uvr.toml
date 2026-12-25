@@ -12,6 +12,7 @@ lobstr = "*"
 mirai = "*"
 mizu = "*"
 progressify = "*"
+sur = "*"
 tidymodels = "*"
 tidyverse = "*"
 
