@@ -212,3 +212,54 @@ xs <- Xs[]                      # materializes on read
 shared_name(Xs)                 # "/mori_<id>" — the shared key
 map_shared("/mori_18ce_58cfc375")         # any process on the machine
 ```
+
+## Mizu
+
+The idea behing mizu is that not only data, but the tasks themselves are fed to a shared memory, and then fall into the pool as workers free up. This means that tasks are not assigned directly to a specific worker by the dispatcher, but sent into the shared memoru to which the pool is attached.
+
+The syntax is the same as the one we would use for mirai, but the speed of task execution drops even lower. Misu replaces mirai's socket hop with a lock-free shared memory.
+
+```{r}
+library(mizu)
+
+p <- mizu_pool(n_workers = 4L)      # a pool of workers
+t <- mizu_submit(p, { 6 * 7 })      # async task, handle back
+mizu_collect(t)                     # 42
+mizu_pool_stop(p)                   # stop the pool
+```
+
+What mizu offers in 2 bullet points:
+1. zero-copy through shared memory (same as mori)
+2. tasks are also sent to a lock-free shared memory accessible to all workers in the pool. No more sockets: a task is not assigned to a specific worker, free workers will take care of pending tasks in the shared memory if they are not busy following a first-come first-served philosophy.
+
+Also, mizu allows for non-R processes to access the shared pool, meaning tasks can potentially be executed through python processes. Mizu cuts down on the last remaining bottleneck in terms of transfer speed. Mizu provides the fastest possible R we can use.
+
+The limitation of mizu is the same as for mori: we can only use shared memory if we are working on the same machine.
+
+Using a pool of python processes from R using mizu:
+
+```{r}
+pool <- mizu_pool(2L, launcher = mizu_py_launcher())          # Python workers
+task <- mizu_submit_call(pool, mizu_call("numpy.quantile", faithful$eruptions,
+                                         q = c(0.25, 0.5, 0.75)))
+mizu_collect(task)         # 2.16 4.00 4.45 (the deck's numbers)
+mizu_map(pool, faithful$waiting[1:6],
+         mizu_call("numpy.log"), .template = numeric(1))   # elementwise log
+mizu_pool_stop(pool)
+```
+
+## Using mirai as a futureverse backend
+The future package allows us to use mirai as a backend: we can use the futureverse's syntax but with mirai's technology!
+```{r}
+plan(multisession, workers = 4)
+bm_ms <- bench::mark(future_lapply(1:12, slow_sq), iterations = 5)
+plan(sequential)
+
+plan(future.mirai::mirai_multisession, workers = 4)
+bm_mm <- bench::mark(future_lapply(1:12, slow_sq), iterations = 5)
+plan(sequential)
+
+bm_ms
+bm_mm
+bm_ms$median / bm_mm$median    # speedup
+```
