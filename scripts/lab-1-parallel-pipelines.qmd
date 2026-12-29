@@ -145,6 +145,8 @@ daemons(0)
 instead of searching the global environment like future does? What
 danger does the explicit style protect you from?
 
+To enforce predictable and self-contained code which will not run into unexpected bugs due to global states behaving unexpectedly.
+
 ## Part 3: a bootstrap in parallel
 
 A common data-science loop: bootstrap resampling. Each iteration is
@@ -237,6 +239,20 @@ columns)?
 threshold = 0.99)` or a `step_bs()`), re-run Tasks 8–9, and compare the
 *two* strategies at 4 workers. Which wins now? How does that match the
 deck's benchmark results?
+
+```{r}
+x <- rep(list(1:5000), 4)
+daemons(4)
+mirai_time <- system.time(mirai_map(x, length)[])
+daemons(0)
+
+plan(multisession, workers=4)
+future_time <- system.time(future.apply::future_lapply(x, length))
+plan(sequential)
+
+mirai_time
+future_time
+```
 
 ::: {.callout-tip}
 
